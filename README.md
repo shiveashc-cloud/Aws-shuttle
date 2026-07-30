@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Campus Shuttle Live Availability System
 
 A coursework demo that answers one question for students: **is the
@@ -300,3 +301,6 @@ convenience. Before deploying for real, set the `CorsAllowedOrigin`
 parameter in `template.yaml` (or via `sam deploy --guided`) to your
 exact deployed frontend origin, e.g. `https://shuttle.example.edu` — not
 a wildcard.
+=======
+# Aws-shuttle
+>>>>>>> eddc8b592dc96a64c22838bb4bc2deec3a564d0f
