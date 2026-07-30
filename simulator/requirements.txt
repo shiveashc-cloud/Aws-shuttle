@@ -1,0 +1,6 @@
+# Required for local mock mode only:
+python-dotenv>=1.0,<2.0
+
+# Required only for real AWS IoT Core publishing (mutual TLS MQTT).
+# Not needed if you only run with --mock.
+awsiotsdk>=1.21,<2.0

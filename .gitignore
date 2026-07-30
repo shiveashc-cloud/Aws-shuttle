@@ -1,0 +1,38 @@
+# --- Secrets / credentials (never commit these) ---
+.env
+.env.local
+**/.env
+!**/.env.example
+simulator/certs/
+*.pem
+*.pem.crt
+*.pem.key
+*.crt
+*.key
+*credentials*
+
+# --- Local simulation state ---
+simulator/mock_state.json
+
+# --- Python ---
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# --- AWS SAM ---
+.aws-sam/
+samconfig.toml
+
+# --- Node / frontend ---
+node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# --- OS / editor ---
+.DS_Store
+.vscode/
+.idea/

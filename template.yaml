@@ -1,0 +1,191 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Campus Shuttle Live Availability System - coursework demo.
+  IoT Core -> Lambda (telemetry processor) -> DynamoDB
+  API Gateway -> Lambda (status API) -> DynamoDB
+
+# ------------------------------------------------------------------------
+# This template is deploy-ready but has NOT been deployed by the assistant.
+# Review every parameter default below before running `sam deploy`.
+# ------------------------------------------------------------------------
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+    Description: Deployment stage name, used in resource naming and API stage.
+
+  ShuttleTopicPattern:
+    Type: String
+    Default: "shuttle/+/location"
+    Description: MQTT topic filter the IoT Rule subscribes to.
+
+  CampusLatitude:
+    Type: Number
+    Default: 12.9716
+    Description: Reference latitude for "campus" used in direction inference.
+
+  CampusLongitude:
+    Type: Number
+    Default: 77.5946
+    Description: Reference longitude for "campus" used in direction inference.
+
+  HostelLatitude:
+    Type: Number
+    Default: 12.9352
+    Description: Reference latitude for "hostel" used in direction inference.
+
+  HostelLongitude:
+    Type: Number
+    Default: 77.6146
+    Description: Reference longitude for "hostel" used in direction inference.
+
+  CorsAllowedOrigin:
+    Type: String
+    Default: "*"
+    Description: >
+      Allowed CORS origin for the status API. "*" is convenient for local
+      development only. For production, set this to your exact deployed
+      frontend origin, e.g. https://shuttle.example.edu
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 10
+    MemorySize: 128
+    Tracing: Disabled
+    Environment:
+      Variables:
+        SHUTTLE_STATUS_TABLE: !Ref ShuttleStatusTable
+        CAMPUS_LATITUDE: !Ref CampusLatitude
+        CAMPUS_LONGITUDE: !Ref CampusLongitude
+        HOSTEL_LATITUDE: !Ref HostelLatitude
+        HOSTEL_LONGITUDE: !Ref HostelLongitude
+
+Resources:
+
+  # ----------------------------------------------------------------------
+  # DynamoDB - single table, on-demand capacity, PK = shuttleId
+  # ----------------------------------------------------------------------
+  ShuttleStatusTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "campus-shuttle-status-${Stage}"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: shuttleId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: shuttleId
+          KeyType: HASH
+      SSESpecification:
+        SSEEnabled: true
+
+  # ----------------------------------------------------------------------
+  # Telemetry processor Lambda (invoked by IoT Rule)
+  # ----------------------------------------------------------------------
+  TelemetryProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "campus-shuttle-telemetry-processor-${Stage}"
+      CodeUri: backend/
+      Handler: telemetry_processor/app.lambda_handler
+      Description: Validates GPS telemetry and writes latest shuttle status to DynamoDB.
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ShuttleStatusTable
+      LoggingConfig:
+        LogGroup: !Ref TelemetryProcessorLogGroup
+
+  TelemetryProcessorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/campus-shuttle-telemetry-processor-${Stage}"
+      RetentionInDays: 14
+
+  # Permission for the IoT Rule to invoke this Lambda.
+  TelemetryProcessorIotInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref TelemetryProcessorFunction
+      Action: lambda:InvokeFunction
+      Principal: iot.amazonaws.com
+      SourceArn: !GetAtt ShuttleTelemetryIotRule.Arn
+
+  # ----------------------------------------------------------------------
+  # AWS IoT Core rule: subscribes to shuttle/{shuttleId}/location and
+  # forwards every message to the telemetry processor Lambda.
+  # ----------------------------------------------------------------------
+  ShuttleTelemetryIotRule:
+    Type: AWS::IoT::TopicRule
+    Properties:
+      RuleName: !Sub "campus_shuttle_telemetry_${Stage}"
+      TopicRulePayload:
+        Sql: !Sub "SELECT * FROM '${ShuttleTopicPattern}'"
+        AwsIotSqlVersion: "2016-03-23"
+        RuleDisabled: false
+        Actions:
+          - Lambda:
+              FunctionArn: !GetAtt TelemetryProcessorFunction.Arn
+
+  # ----------------------------------------------------------------------
+  # Status API Lambda (invoked by API Gateway HTTP API)
+  # ----------------------------------------------------------------------
+  StatusApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "campus-shuttle-status-api-${Stage}"
+      CodeUri: backend/
+      Handler: status_api/app.lambda_handler
+      Description: Returns live shuttle availability/direction, computed at request time.
+      Environment:
+        Variables:
+          CORS_ALLOWED_ORIGIN: !Ref CorsAllowedOrigin
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ShuttleStatusTable
+      Events:
+        GetShuttleStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ShuttleHttpApi
+            Path: /shuttles/{shuttleId}/status
+            Method: GET
+      LoggingConfig:
+        LogGroup: !Ref StatusApiLogGroup
+
+  StatusApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/campus-shuttle-status-api-${Stage}"
+      RetentionInDays: 14
+
+  # ----------------------------------------------------------------------
+  # API Gateway HTTP API
+  # ----------------------------------------------------------------------
+  ShuttleHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref Stage
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref CorsAllowedOrigin
+        AllowMethods:
+          - GET
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+
+Outputs:
+  StatusApiUrl:
+    Description: Base URL for the status API (append /shuttles/{shuttleId}/status)
+    Value: !Sub "https://${ShuttleHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Stage}"
+
+  ShuttleStatusTableName:
+    Description: DynamoDB table storing latest shuttle status
+    Value: !Ref ShuttleStatusTable
+
+  TelemetryTopicPattern:
+    Description: MQTT topic pattern devices should publish to
+    Value: !Ref ShuttleTopicPattern
